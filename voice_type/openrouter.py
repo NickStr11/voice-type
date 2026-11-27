@@ -60,15 +60,26 @@ def _http() -> httpx.Client:
         return _client
 
 
-def chat(model: str, content: str | list[dict[str, Any]], timeout_s: float) -> str:
+def chat(
+    model: str,
+    content: str | list[dict[str, Any]],
+    timeout_s: float,
+    *,
+    system: str | None = None,
+) -> str:
     """Single-turn completion. Returns the stripped text ("" when empty)."""
     key = api_key()
     if not key:
         raise OpenRouterError(None, "OPENROUTER_API_KEY is not set")
 
+    messages: list[dict[str, Any]] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": content})
+
     body: dict[str, Any] = {
         "model": model,
-        "messages": [{"role": "user", "content": content}],
+        "messages": messages,
         "temperature": 0,
         "provider": provider_preferences(model),
     }

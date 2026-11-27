@@ -139,6 +139,7 @@ All settings live in `.env` (copied from `.env.example`). `.env` is gitignored �
 | `VOICETYPE_CLOUD_STT_MODEL` | no | `google/gemini-3.1-flash-lite,...` | Comma-separated OpenRouter audio rescue chain when `VOICETYPE_CLOUD_FALLBACK=1` |
 | `VOICETYPE_HOTKEY` | no | `<ctrl>+<alt>+r` | Recording toggle hotkey |
 | `VOICETYPE_WHISPER_MODEL` | no | `large-v3-turbo` | Model name (local); file `ggml-<name>.bin` |
+| `VOICETYPE_WHISPER_LANGUAGE` | no | `auto` | Language hint (e.g. `ru` skips auto-detect for ~200–300 ms speedup) |
 | `VOICETYPE_WHISPER_MODEL_DIR` | no | `runtime/whisper-cpp/model` | Optional direct directory for `ggml-*.bin` (e.g. an SSD path) |
 | `VOICETYPE_WHISPER_PROMPT` | no | neutral list | Comma-separated vocabulary bias — your jargon, for consistent spelling |
 | `VOICETYPE_LOG_LEVEL` | no | `INFO` | File log level |

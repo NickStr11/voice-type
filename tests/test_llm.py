@@ -259,14 +259,16 @@ def test_unavailable_without_key_or_project(monkeypatch: pytest.MonkeyPatch) -> 
         mock_cls.assert_not_called()
 
 
-def test_openrouter_key_puts_llama_first(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_openrouter_key_puts_gemini_31_flash_lite_first_with_vocabulary(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
     with patch("voice_type.llm.genai.Client") as mock_cls, \
          patch("voice_type.llm.openrouter.chat", return_value="Готово.") as mock_chat:
-        result = LLMClient().clean("готово")
+        result = LLMClient(vocabulary="VoiceType, PharmOrder").clean("готово")
 
     assert result == "Готово."
-    assert mock_chat.call_args.args[0] == "meta-llama/llama-3.3-70b-instruct"
+    assert mock_chat.call_args.args[0] == "google/gemini-3.1-flash-lite"
+    assert "<transcript>" in mock_chat.call_args.args[1]
+    assert "Known vocabulary: VoiceType, PharmOrder" in mock_chat.call_args.kwargs["system"]
     mock_cls.return_value.models.generate_content.assert_not_called()
 
 
@@ -297,7 +299,7 @@ def test_openrouter_timeout_falls_through_to_next_model(monkeypatch: pytest.Monk
     monkeypatch.setenv("VOICETYPE_CLEANUP_MODELS", "meta-llama/llama-3.3-70b-instruct,google/gemini-2.5-flash-lite")
     calls: list[tuple[str, float]] = []
 
-    def fake_chat(model: str, content: str, timeout_s: float) -> str:
+    def fake_chat(model: str, content: str, timeout_s: float, *, system: str | None = None) -> str:
         calls.append((model, timeout_s))
         if model == "meta-llama/llama-3.3-70b-instruct":
             raise concurrent.futures.TimeoutError()
@@ -316,7 +318,7 @@ def test_pinned_provider_404_uses_short_cooldown(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
     monkeypatch.setenv("VOICETYPE_CLEANUP_MODELS", "meta-llama/llama-3.3-70b-instruct,google/gemini-2.5-flash-lite")
 
-    def fake_chat(model: str, content: str, timeout_s: float) -> str:
+    def fake_chat(model: str, content: str, timeout_s: float, *, system: str | None = None) -> str:
         if model == "meta-llama/llama-3.3-70b-instruct":
             raise OpenRouterError(404, "No endpoints found for provider Groq")
         return "Rescued."

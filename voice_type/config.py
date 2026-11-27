@@ -48,6 +48,7 @@ class AppConfig:
     stt_provider: str = "local"
     whisper_model: str = "large-v3-turbo"
     whisper_model_dir: Path | None = None
+    whisper_language: str = "auto"
     whisper_prompt: str = _DEFAULT_WHISPER_PROMPT
     cypher_planner: str = "off"
     cypher_planner_model: str = "gemini-2.5-flash"
@@ -98,6 +99,11 @@ def load_config() -> AppConfig:
     # junction (2026-10-12..20), so the real SSD path can be given directly.
     raw_model_dir = os.environ.get("VOICETYPE_WHISPER_MODEL_DIR", "").strip()
     whisper_model_dir = Path(raw_model_dir) if raw_model_dir else None
+
+    # --- WHISPER_LANGUAGE (optional, default "auto") ---
+    # Setting "ru" skips Whisper's language-detection pass (~200-300 ms faster
+    # per clip) while keeping English terms and even full English phrases intact.
+    whisper_language = os.environ.get("VOICETYPE_WHISPER_LANGUAGE", "auto").strip().lower() or "auto"
 
     # --- WHISPER_PROMPT / vocabulary bias (optional, has default) ---
     whisper_prompt = os.environ.get("VOICETYPE_WHISPER_PROMPT", "").strip() or _DEFAULT_WHISPER_PROMPT
@@ -175,6 +181,7 @@ def load_config() -> AppConfig:
         stt_provider=stt_provider,
         whisper_model=whisper_model,
         whisper_model_dir=whisper_model_dir,
+        whisper_language=whisper_language,
         whisper_prompt=whisper_prompt,
         cypher_planner=cypher_planner,
         cypher_planner_model=cypher_planner_model,

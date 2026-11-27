@@ -147,6 +147,7 @@ class WhisperSTTClient:
 
     def __init__(self, config: AppConfig) -> None:
         self._model_name = config.whisper_model
+        self._language = config.whisper_language
         self._prompt = config.whisper_prompt
         self._log_transcripts = config.log_transcripts
         self._model_dir = config.whisper_model_dir or _MODEL_DIR
@@ -441,7 +442,7 @@ class WhisperSTTClient:
             "temperature": "0.0",
             "temperature_inc": "0.2",
             "response_format": "json",
-            "language": "auto",
+            "language": self._language,
             # Vocabulary bias — Whisper conditions decoding on this text, so the
             # listed terms survive ru<->en code-switching and get spelled
             # consistently. Configurable via VOICETYPE_WHISPER_PROMPT (see
@@ -494,7 +495,7 @@ class WhisperSTTClient:
             "-f",
             wav_path,
             "-l",
-            "auto",
+            self._language,
             "--no-timestamps",
             "-t",
             "4",

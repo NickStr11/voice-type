@@ -95,7 +95,7 @@ class AppController:
             else None
         )
         self._log_transcripts = config.log_transcripts
-        self._llm = LLMClient(project=config.gcp_project_id)
+        self._llm = LLMClient(project=config.gcp_project_id, vocabulary=config.whisper_prompt)
         self._paste = PasteService()
         self._llm_local = LocalLLMClient()
         self._cypher = CypherExecutor()
