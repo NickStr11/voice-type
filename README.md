@@ -5,8 +5,8 @@ appears in whatever window was focused. Includes **Cypher**, an optional
 voice assistant for launching apps, web search, and Telegram automation.
 
 - 🎙️ **Global hotkey** — toggle recording from anywhere, paste into the active window.
-- 🧠 **Local Whisper STT** — GPU, fully offline, free (cloud Chirp 3 is an optional fallback).
-- ✨ **Smart cleanup** — instant regex offline, or Gemini paragraphs/lists with a **free** API key.
+- 🧠 **Local Whisper STT** — GPU via Vulkan/CUDA (battle-tested on AMD Radeon RX on Windows), fully offline, free; optional OpenRouter/Chirp cloud rescue.
+- ✨ **Smart cleanup** — instant regex offline, free Gemini API key, or sub-second OpenRouter (Llama 3.3 70B on Groq → Gemini Flash-Lite failover).
 - 🤖 **Cypher voice agent** — say "Cypher, open VS Code" / "Cypher, send a screenshot to Telegram".
 - 🟢 **System tray** — switch backends and cleanup modes on the fly.
 - ♻️ **Autostart watchdog** — survives logoff/crash, keeps itself alive.
@@ -131,12 +131,15 @@ All settings live in `.env` (copied from `.env.example`). `.env` is gitignored �
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `GEMINI_API_KEY` | no | — | Free AI Studio key — enables Gemini cleanup. Empty = offline regex cleanup |
-| `VOICETYPE_GEMINI_MODELS` | no | `gemini-2.5-flash-lite,gemini-3.5-flash-lite,gemini-2.5-flash` | Cleanup model chain, tried in order. A model that hits its quota is paused until the API says it resets |
+| `OPENROUTER_API_KEY` | no | — | Optional fast cleanup via OpenRouter (Llama 3.3 70B pinned to Groq ~0.4–0.7 s, failover to Gemini Flash-Lite) and cloud STT rescue |
+| `GEMINI_API_KEY` | no | — | Free AI Studio key — enables Gemini cleanup (or backup behind OpenRouter). Empty = offline regex cleanup |
+| `VOICETYPE_CLEANUP_MODELS` | no | auto | Comma-separated cleanup chain (`vendor/model` → OpenRouter, bare `gemini-*` → Gemini API). Older alias: `VOICETYPE_GEMINI_MODELS` |
 | `VOICETYPE_STT_PROVIDER` | no | `local` | `local` (Whisper, offline) or `cloud` (Chirp 3) |
-| `VOICETYPE_CLOUD_FALLBACK` | no | `0` | If `1`, local mode retries empty Whisper results with cloud STT. Audio may leave the machine |
+| `VOICETYPE_CLOUD_FALLBACK` | no | `0` | If `1`, failed local Whisper falls back to OpenRouter audio models (or Chirp 3). Audio may leave the machine |
+| `VOICETYPE_CLOUD_STT_MODEL` | no | `google/gemini-3.1-flash-lite,...` | Comma-separated OpenRouter audio rescue chain when `VOICETYPE_CLOUD_FALLBACK=1` |
 | `VOICETYPE_HOTKEY` | no | `<ctrl>+<alt>+r` | Recording toggle hotkey |
 | `VOICETYPE_WHISPER_MODEL` | no | `large-v3-turbo` | Model name (local); file `ggml-<name>.bin` |
+| `VOICETYPE_WHISPER_MODEL_DIR` | no | `runtime/whisper-cpp/model` | Optional direct directory for `ggml-*.bin` (e.g. an SSD path) |
 | `VOICETYPE_WHISPER_PROMPT` | no | neutral list | Comma-separated vocabulary bias — your jargon, for consistent spelling |
 | `VOICETYPE_LOG_LEVEL` | no | `INFO` | File log level |
 | `VOICETYPE_LOG_TRANSCRIPTS` | no | `0` | If `1`, writes raw/cleaned dictated text to logs for debugging |
@@ -190,8 +193,12 @@ it just runs whatever binaries you drop into `runtime/whisper-cpp/`. The launch
 flags (`-dev 0` to select GPU device 0, `-t 4` threads) are the same across
 backends, so **switching backend = swapping the binaries**.
 
-- **Vulkan** (default, works on AMD / Intel / NVIDIA): download the
-  `whisper-...-vulkan-x64.zip` release. Broadest hardware support.
+- **Vulkan** (default, works on AMD / Intel / NVIDIA — daily-driven on AMD RX 7800 XT):
+  download the `whisper-...-vulkan-x64.zip` release or build locally with
+  `scripts/build-whisper-vulkan.ps1`. VoiceType automatically sets AMD Vulkan
+  workarounds (`VK_LOADER_LAYERS_DISABLE=~implicit~`, `GGML_VK_DISABLE_COOPMAT=1`),
+  uploads WAV clips in memory (no temp-file AV scan spikes), and rebuilds the
+  Vulkan server context automatically after Windows sleep/resume.
 - **CUDA** (NVIDIA only, usually fastest on NVIDIA): download the
   `whisper-...-cublas-...-x64.zip` (cuBLAS/CUDA) release that matches your CUDA
   toolkit version, **or** build with CUDA enabled:
@@ -248,7 +255,7 @@ Selectable from the tray (or forced via the tray menu):
 |---|---|---|---|
 | **Auto** (default) | picks per-utterance | — | short → fast (regex); long → Gemini if a key is set, else fast |
 | **Fast** | regex | ~0 ms | filler removal, punctuation, paragraphs — fully offline |
-| **Full** | Gemini 2.5 Flash | ~2–3 s | best polish; needs `GEMINI_API_KEY` (free) or Vertex creds |
+| **Full** | OpenRouter (Groq) / Gemini | ~0.4–0.8 s | best polish; needs `OPENROUTER_API_KEY` or free `GEMINI_API_KEY` |
 | **Local** | Ollama | ~varies | optional; needs [Ollama](https://ollama.com/) on `:11434`. Small models may rephrase — prefer Fast or Full |
 
 All cleanup engines fail open: on timeout or error you still get your raw words.
@@ -330,7 +337,7 @@ powershell -ExecutionPolicy Bypass -File scripts/audit-autostart.ps1 -RemoveStar
 ## Development
 
 ```bash
-uv run pytest        # 177 tests
+uv run pytest        # 255 tests
 uv run ruff check .  # lint
 uv run pyright       # type-check (strict)
 ```
