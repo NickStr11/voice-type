@@ -68,12 +68,17 @@ _OPENROUTER_MODELS: Final[tuple[str, ...]] = (
 )
 # Wall-clock budget for the whole model chain, not per model.
 _TIMEOUT_S: Final[float] = 8.0
+# When fallback models remain, don't let one stalled OpenRouter call eat the
+# entire 8s budget — cut it off early and let the next model rescue in ~0.55s.
+_OPENROUTER_ATTEMPT_TIMEOUT_S: Final[float] = 3.0
 _MIN_ATTEMPT_S: Final[float] = 0.5
 _COOLDOWN_FAILURE_THRESHOLD: Final[int] = 2
 _COOLDOWN_S: Final[float] = 10 * 60.0
 # Per-model pauses. A 429 without a retry hint is treated as a per-minute
-# limit; a model the API no longer serves is skipped for a day.
+# limit; a temporarily unavailable pinned provider retries after 5m; a model
+# the API no longer serves is skipped for a day.
 _RATE_LIMIT_COOLDOWN_S: Final[float] = 60.0
+_PINNED_PROVIDER_UNAVAILABLE_COOLDOWN_S: Final[float] = 5 * 60.0
 _CLIENT_ERROR_COOLDOWN_S: Final[float] = 10 * 60.0
 _MODEL_GONE_COOLDOWN_S: Final[float] = 24 * 3600.0
 _MAX_COOLDOWN_S: Final[float] = 24 * 3600.0
@@ -161,11 +166,17 @@ class LLMClient:
 
         prompt = _CLEANUP_PROMPT_TEMPLATE.format(text=raw_text)
         deadline = time.monotonic() + _TIMEOUT_S
-        for model in models:
+        for idx, model in enumerate(models):
             remaining_s = deadline - time.monotonic()
             if remaining_s < _MIN_ATTEMPT_S:
                 break
-            outcome, cleaned = self._try_model(model, prompt, remaining_s)
+            has_fallback = idx < len(models) - 1
+            attempt_s = remaining_s
+            if has_fallback and openrouter.is_openrouter_model(model):
+                # Scale gently for long monologues so Groq isn't cut off early.
+                cap_s = max(_OPENROUTER_ATTEMPT_TIMEOUT_S, 2.5 + len(raw_text) / 400.0)
+                attempt_s = min(remaining_s, cap_s)
+            outcome, cleaned = self._try_model(model, prompt, attempt_s, has_fallback=has_fallback)
             if outcome == "ok":
                 self._reset_cooldown_failures()
                 if cleaned is None:
@@ -178,7 +189,9 @@ class LLMClient:
         logger.warning("LLM cleanup unavailable — falling back to regex fast_clean")
         return fast_clean(raw_text)
 
-    def _try_model(self, model: str, prompt: str, timeout_s: float) -> tuple[str, str | None]:
+    def _try_model(
+        self, model: str, prompt: str, timeout_s: float, *, has_fallback: bool = False
+    ) -> tuple[str, str | None]:
         """Run one model. Returns (outcome, text); outcome is "ok", "next" or "stop"."""
         client = self._client
 
@@ -208,8 +221,11 @@ class LLMClient:
         try:
             return "ok", future.result(timeout=timeout_s)
         except concurrent.futures.TimeoutError:
-            # A stall eats the whole budget; repeated stalls point at the
-            # network, not one model, so they pause Gemini as a whole.
+            if has_fallback and openrouter.is_openrouter_model(model):
+                logger.warning(f"Cleanup {model} timed out after {timeout_s:.1f}s; trying next model")
+                return "next", None
+            # A stall on the final/direct model eats the budget; repeated stalls
+            # point at the network, not one host, so pause cleanup as a whole.
             self._record_cooldown_failure("timeout")
             logger.warning(f"Cleanup {model} timed out after {timeout_s:.1f}s")
             return "stop", None
@@ -221,8 +237,15 @@ class LLMClient:
                 self._pause_model(model, pause_s)
                 logger.warning(f"Cleanup {model} rate-limited ({summary}); model paused for {_fmt_s(pause_s)}")
             elif code == 404:
-                self._pause_model(model, _MODEL_GONE_COOLDOWN_S)
-                logger.warning(f"Cleanup {model} not available ({summary}); model paused for 24h")
+                if openrouter.has_pinned_provider(model):
+                    self._pause_model(model, _PINNED_PROVIDER_UNAVAILABLE_COOLDOWN_S)
+                    logger.warning(
+                        f"Cleanup {model} pinned provider unavailable ({summary}); "
+                        f"model paused for {_fmt_s(_PINNED_PROVIDER_UNAVAILABLE_COOLDOWN_S)}"
+                    )
+                else:
+                    self._pause_model(model, _MODEL_GONE_COOLDOWN_S)
+                    logger.warning(f"Cleanup {model} not available ({summary}); model paused for 24h")
             elif isinstance(code, int) and 400 <= code < 500:
                 # Includes OpenRouter 402 (credits spent) and 401 (bad key).
                 self._pause_model(model, _CLIENT_ERROR_COOLDOWN_S)

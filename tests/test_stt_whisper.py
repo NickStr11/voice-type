@@ -627,3 +627,34 @@ def test_recording_start_does_not_fire_warmup_request(config: AppConfig) -> None
             client.warmup()
     mock_urlopen.assert_not_called()
     assert client._gpu_warm_thread is None
+
+
+def test_run_server_sends_wav_from_memory_without_temp_file(config: AppConfig, tmp_path: Path) -> None:
+    class _Response:
+        def __enter__(self) -> _Response:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b'{"text": "ok"}'
+
+    captured: list[bytes] = []
+
+    def fake_urlopen(req: object, timeout: float = 0.0) -> _Response:
+        data = getattr(req, "data", b"")
+        assert isinstance(data, bytes)
+        captured.append(data)
+        return _Response()
+
+    with (
+        patch.object(WhisperSTTClient, "_ensure_server_background", autospec=True),
+        patch("voice_type.stt_whisper._WHISPER_DIR", tmp_path),
+        patch("voice_type.stt_whisper.request.urlopen", side_effect=fake_urlopen),
+    ):
+        client = WhisperSTTClient(config)
+        assert client._run_server(b"\x00\x00" * 1600) == "ok"
+
+    assert list(tmp_path.iterdir()) == []
+    assert captured and b"RIFF" in captured[0]

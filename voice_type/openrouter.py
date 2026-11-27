@@ -4,13 +4,12 @@
   scanning (Kaspersky here) re-signs openrouter.ai with its own root; Windows
   trusts it, the certifi bundle does not, so plain httpx fails intermittently
   with CERTIFICATE_VERIFY_FAILED. Verification stays on.
-- Provider routing: sort=latency alone did not stick to the fastest host. In
-  Nov 2026 it mostly routed Llama 3.3 70B to CoreWeave (cleanup median 1.25s in
-  the live log). A direct benchmark on 2026-11-16 (real cleanup prompt, 12
-  calls each): Groq 0.37s median / 0.66 p90, sort=latency 1.24 / 1.41,
-  DeepInfra 3.07 / 5.50. So models in _PREFERRED_PROVIDERS name their host
-  first. Fallbacks stay on, so a Groq outage still lands on a slower host
-  instead of failing the request.
+- Provider routing: sort=latency alone did not stick to the fastest host, and
+  allow_fallbacks=True still silently routed ~11% of Groq calls to DeepInfra
+  (34/318 dictations on 2026-11-16..27, causing 10 full 8s timeouts). Pinning
+  with allow_fallbacks=False fails fast when Groq hiccups so LLMClient moves
+  straight to the next fast model in the chain (~0.55s Gemini Flash-Lite)
+  instead of stalling on a slow Llama host.
 """
 from __future__ import annotations
 
@@ -121,9 +120,14 @@ def chat(model: str, content: str | list[dict[str, Any]], timeout_s: float) -> s
     return str(text).strip()
 
 
+def has_pinned_provider(model: str) -> bool:
+    """True when `model` is locked to specific fast host(s) without slow fallbacks."""
+    return model in _PREFERRED_PROVIDERS
+
+
 def provider_preferences(model: str) -> dict[str, Any]:
-    """OpenRouter `provider` block: pinned host first when known, else fastest."""
+    """OpenRouter `provider` block: strict pinned host when known, else fastest."""
     preferred = _PREFERRED_PROVIDERS.get(model)
     if preferred:
-        return {"order": list(preferred), "allow_fallbacks": True, "sort": "latency"}
+        return {"order": list(preferred), "allow_fallbacks": False}
     return {"sort": "latency"}

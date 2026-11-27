@@ -407,16 +407,13 @@ class WhisperSTTClient:
         treating an empty transcript as a failure used to restart the server
         (~20s model reload) and then run the slow CLI chain on silent clips.
         """
-        wav_path = _WHISPER_DIR / f"server_audio_{uuid.uuid4().hex[:8]}.wav"
         try:
-            with wave.open(str(wav_path), "wb") as wav_file:
-                wav_file.setnchannels(1)
-                wav_file.setsampwidth(2)
-                wav_file.setframerate(16000)
-                wav_file.writeframes(audio_bytes)
-
+            # Build WAV in memory instead of writing a temp file on D: —
+            # avoids HDD writes and real-time AV scans that added 0.3-1.8s
+            # on clips >20s.
+            wav = self._wav_bytes(audio_bytes)
             boundary = f"----VoiceTypeBoundary{uuid.uuid4().hex}"
-            body = self._encode_multipart(boundary, wav_path)
+            body = self._encode_multipart(boundary, wav)
             req = request.Request(
                 f"{_SERVER_URL}/inference",
                 data=body,
@@ -438,13 +435,8 @@ class WhisperSTTClient:
         except Exception as exc:
             logger.warning(f"whisper-server request failed: {exc}")
             return None
-        finally:
-            try:
-                wav_path.unlink()
-            except OSError:
-                pass
 
-    def _encode_multipart(self, boundary: str, wav_path: Path) -> bytes:
+    def _encode_multipart(self, boundary: str, wav: bytes) -> bytes:
         fields = {
             "temperature": "0.0",
             "temperature_inc": "0.2",
@@ -458,7 +450,7 @@ class WhisperSTTClient:
             "prompt": self._prompt,
         }
 
-        return self._multipart(boundary, fields, wav_path.name, wav_path.read_bytes())
+        return self._multipart(boundary, fields, "audio.wav", wav)
 
     @staticmethod
     def _multipart(boundary: str, fields: dict[str, str], filename: str, wav: bytes) -> bytes:

@@ -290,3 +290,39 @@ def test_openrouter_only_skips_gemini_models(monkeypatch: pytest.MonkeyPatch) ->
     assert client.available is True
     assert all("/" in m for m in client._models)
     mock_cls.assert_not_called()
+
+
+def test_openrouter_timeout_falls_through_to_next_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setenv("VOICETYPE_CLEANUP_MODELS", "meta-llama/llama-3.3-70b-instruct,google/gemini-2.5-flash-lite")
+    calls: list[tuple[str, float]] = []
+
+    def fake_chat(model: str, content: str, timeout_s: float) -> str:
+        calls.append((model, timeout_s))
+        if model == "meta-llama/llama-3.3-70b-instruct":
+            raise concurrent.futures.TimeoutError()
+        return "From flash-lite."
+
+    with patch("voice_type.llm.genai.Client"),          patch("voice_type.llm.openrouter.chat", side_effect=fake_chat):
+        client = LLMClient()
+        assert client.clean("hello world") == "From flash-lite."
+
+    assert calls[0][0] == "meta-llama/llama-3.3-70b-instruct"
+    assert calls[0][1] <= 3.1
+    assert calls[1][0] == "google/gemini-2.5-flash-lite"
+
+
+def test_pinned_provider_404_uses_short_cooldown(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setenv("VOICETYPE_CLEANUP_MODELS", "meta-llama/llama-3.3-70b-instruct,google/gemini-2.5-flash-lite")
+
+    def fake_chat(model: str, content: str, timeout_s: float) -> str:
+        if model == "meta-llama/llama-3.3-70b-instruct":
+            raise OpenRouterError(404, "No endpoints found for provider Groq")
+        return "Rescued."
+
+    with patch("voice_type.llm.genai.Client"),          patch("voice_type.llm.openrouter.chat", side_effect=fake_chat):
+        client = LLMClient()
+        assert client.clean("text") == "Rescued."
+        cd = client._model_cooldown_remaining_s("meta-llama/llama-3.3-70b-instruct")
+        assert 0 < cd <= 300.0
